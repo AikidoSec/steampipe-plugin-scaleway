@@ -5,9 +5,32 @@ import (
 
 	"github.com/turbot/steampipe-plugin-sdk/v5/plugin"
 	"github.com/turbot/steampipe-plugin-sdk/v5/plugin/transform"
+	"github.com/turbot/steampipe-plugin-sdk/v5/rate_limiter"
 )
 
 const pluginName = "steampipe-plugin-scaleway"
+
+// Scaleway publishes no control-plane API limits and answers throttled calls with a bare 429.
+// The limiter is per plugin process, so each concurrent sync client gets its own budget.
+const (
+	apiRequestsPerSecond = 5
+	apiBurstSize         = 5
+	apiMaxConcurrency    = 5
+
+	retryMaxAttempts      = 8
+	retryIntervalMs       = 500
+	retryCappedDurationMs = 15000
+)
+
+func apiRateLimiter() *rate_limiter.Definition {
+	return &rate_limiter.Definition{
+		Name:           "scaleway_api",
+		Scope:          []string{"connection"},
+		FillRate:       apiRequestsPerSecond,
+		BucketSize:     apiBurstSize,
+		MaxConcurrency: apiMaxConcurrency,
+	}
+}
 
 // Plugin creates this (scaleway) plugin
 func Plugin(ctx context.Context) *plugin.Plugin {
@@ -15,6 +38,14 @@ func Plugin(ctx context.Context) *plugin.Plugin {
 		Name:             pluginName,
 		DefaultTransform: transform.FromCamel().Transform(transform.NullIfZeroValue),
 		DefaultGetConfig: &plugin.GetConfig{},
+		DefaultRetryConfig: &plugin.RetryConfig{
+			ShouldRetryErrorFunc: shouldRetryRateLimited(),
+			MaxAttempts:          retryMaxAttempts,
+			BackoffAlgorithm:     "Exponential",
+			RetryInterval:        retryIntervalMs,
+			CappedDuration:       retryCappedDurationMs,
+		},
+		RateLimiters: []*rate_limiter.Definition{apiRateLimiter()},
 		DefaultIgnoreConfig: &plugin.IgnoreConfig{
 			ShouldIgnoreErrorFunc: shouldIgnoreErrorPluginDefault(),
 		},
