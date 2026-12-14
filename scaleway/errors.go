@@ -66,3 +66,10 @@ func parseStatusCodes(codes []string) []int {
 	}
 	return statusCodes
 }
+
+// shouldRetryRateLimited returns an ErrorPredicate that matches HTTP 429 responses.
+func shouldRetryRateLimited() plugin.ErrorPredicateWithContext {
+	return func(_ context.Context, _ *plugin.QueryData, _ *plugin.HydrateData, err error) bool {
+		return isHTTPCodeError(err, http.StatusTooManyRequests)
+	}
+}
